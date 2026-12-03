@@ -1852,7 +1852,7 @@ const scanRun = stepRun(workflow, '固定Trivyの生結果と実imageのRubyLLM 
 const imageName = '951034765053.dkr.ecr.ap-northeast-1.amazonaws.com/toybaco/chatwoot';
 const digest = 'sha256:' + 'a'.repeat(64);
 
-const { classificationFixture, addObservedRailsAliases } = await import(join(root, 'tests/chatwoot-ruby-llm-classification.test.mjs'));
+const { classificationFixture, addObservedRailsAliases, addMergedRailsAlias } = await import(join(root, 'tests/chatwoot-ruby-llm-classification.test.mjs'));
 // The fixture's OS package as pinned Syft writes a renamed Alpine package: the source only as purl upstream= and its own
 // provenance as sourceInfo. The supplement replaces that sourceInfo in the scanned copy only.
 const SOURCE_SYFT_INFO = 'acquired package info from APK DB: /lib/apk/db/installed';
@@ -2025,6 +2025,8 @@ process.exit(98);
 executePolicy('exact image, raw HIGH and complete source proof authorize only the backport classification', () => {}, true);
 executePolicy('observed Rails CVE aliases retain raw evidence and verify both signed predicates',
   (_sbom, report) => addObservedRailsAliases(report), true);
+executePolicy('CVE-2026-122006 reported in place of GHSA-f3w6-w445-fwh9 (2026-12-03 DB) verifies both signed predicates',
+  (_sbom, report) => addMergedRailsAlias(report), true);
 executePolicy('alias cannot replace its required canonical finding', (_sbom, report) => {
   addObservedRailsAliases(report);
   report.Results[1].Vulnerabilities = report.Results[1].Vulnerabilities.filter(row => row.VulnerabilityID !== 'GHSA-8474-xrp6-wh69');

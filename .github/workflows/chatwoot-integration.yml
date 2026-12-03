@@ -521,6 +521,7 @@ jobs:
               db_download_started_at:$started,issued_at:$issued}' > "$security/context.json"
           # This is an independent source-backport classification, not a Trivy-filtered scan.
           # All seven canonical findings remain required; the four reviewed Rails CVE aliases may additionally occur once.
+          # CVE-2026-122006 alone may stand in for GHSA-f3w6-w445-fwh9 when the DB merges them (docs/chatwoot-rails-backport-policy.md).
           # Exact package/version/severity/fix/proof checks apply to every raw row; any unreviewed HIGH/CRITICAL still fails.
           node scripts/verify-chatwoot-ruby-llm-classification.mjs evaluate \
             "$security" config/chatwoot-ruby-llm-backport.json config/chatwoot-rails-backport.json
