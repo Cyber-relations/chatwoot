@@ -1208,7 +1208,8 @@ RSpec.describe Toybaco::Ops::E2eBilling do # rubocop:disable RSpec/SpecFilePathF
       expected = [[account, 'free-registration', '-', '-'], [account, 'trial', '-', '-'], [account, 'growth-purchase', 'cs_test_…', 'accepted'],
                   [account, 'managed-auto', '-', '-'], [store, 'opening-checkout', 'cs_test_…', 'accepted']]
       patterns = expected.map do |owner_account, route, session, consent|
-        head = Regexp.escape("TOYBACO_LEGAL_CONSENT account=#{owner_account.id} route=#{route} terms_version=2026-09-25.1 accepted_at=")
+        version = Toybaco::LegalTerms::VERSION
+        head = Regexp.escape("TOYBACO_LEGAL_CONSENT account=#{owner_account.id} route=#{route} terms_version=#{version} accepted_at=")
         tail = Regexp.escape(" user_id=#{user.id} session=#{session} stripe_consent=#{consent}")
         /\A#{head}\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z#{tail}\z/
       end

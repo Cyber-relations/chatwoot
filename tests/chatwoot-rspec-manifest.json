@@ -25,7 +25,7 @@
     "status"
   ],
   "example_count": 3027,
-  "examples_sha256": "f5b66d68063cade88da4063076a66fcc5cdd718b41f56e3e8cc422f832b694e8",
+  "examples_sha256": "6ed26504deadaad0344e6da2b1395639370017b3e5090b16831166813492dd58",
   "spec_inventory": "complete",
   "spec_files": [
     "spec/controllers/api/v1/profiles_controller_spec.rb",

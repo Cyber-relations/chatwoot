@@ -138,7 +138,7 @@ RSpec.describe 'Toybaco 無料登録の hCaptcha', type: :request do
 
       expect(response).to have_http_status(:see_other)
       expect(response).to redirect_to('/toybaco/free/verify-email')
-      expect(User.from_email(form[:email])).not_to be_nil
+      verify_signup_confirmation_page
     end
   end
 
@@ -173,5 +173,20 @@ RSpec.describe 'Toybaco 無料登録の hCaptcha', type: :request do
       expect(response).to have_http_status(:accepted)
       expect(response.parsed_body).to eq('email' => json_form[:email], 'next' => 'verify_email')
     end
+  end
+
+  def verify_signup_confirmation_page
+    expect(User.from_email(form[:email])).not_to be_nil
+
+    follow_redirect!
+    expect(response).to have_http_status(:ok)
+    verify_confirmation_guidance(Nokogiri::HTML(response.body))
+    expect(response.body).not_to include(form[:email])
+  end
+
+  def verify_confirmation_guidance(page)
+    expect(page.at_css('main a[href="/app/login"]').text).to eq('ログイン画面を開く')
+    expect(page.css('main .hint').map(&:text).join).to include('登録時のメールアドレスとパスワード', '認証メールを再送')
+    expect(page.at_css('main form')).to be_nil
   end
 end

@@ -115,7 +115,7 @@ locals {
     { name = "TOYBACO_STRIPE_MODE", value = local.is_production ? "live" : "test" },
     # 新しい開通経路の完了・確認待ちを運営へ知らせる宛先(Growth::OpeningOperations)。旧経路 Lambda の
     # NOTIFY_EMAIL(provision.tf)と同じ値で、staging は fixture 名簿内の通知先だけ(locals.tf の検証と同じ)。
-    { name = "TOYBACO_OPERATIONS_EMAIL", value = local.is_production ? "info@cyber-relations.jp" : var.staging_notify_email },
+    { name = "TOYBACO_OPERATIONS_EMAIL", value = local.is_production ? "info@qrevo.co.jp" : var.staging_notify_email },
     { name = "TOYBACO_STRIPE_PORTAL_CONFIGURATION", value = var.stripe_portal_configuration },
     { name = "TOYBACO_SUPPORT_OPERATIONS_OWNER_ID", value = lookup(var.support_report_owner_ids, "operations", "") },
     { name = "TOYBACO_SUPPORT_BILLING_OWNER_ID", value = lookup(var.support_report_owner_ids, "billing", "") },
@@ -268,12 +268,24 @@ variable "instagram_token_refresh" {
   }
 }
 
+variable "sidekiq_memory_mib" {
+  description = "Fargate task memory in MiB for the Sidekiq worker."
+  type        = number
+  default     = 1024
+  nullable    = false
+
+  validation {
+    condition     = contains([1024, 2048], var.sidekiq_memory_mib)
+    error_message = "Sidekiq memory must be 1024 or 2048 MiB."
+  }
+}
+
 resource "aws_ecs_task_definition" "sidekiq" {
   family                   = "${local.project}-sidekiq"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = 256
-  memory                   = 1024
+  memory                   = var.sidekiq_memory_mib
   skip_destroy             = true
   execution_role_arn       = aws_iam_role.execution.arn
   task_role_arn            = aws_iam_role.task.arn
