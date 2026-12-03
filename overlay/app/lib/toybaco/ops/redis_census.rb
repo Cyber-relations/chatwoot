@@ -12,8 +12,7 @@ require_relative 'redis_client_list'
 # metadata だけを読む(RedisCommandGuard の census profile): INFO・CLIENT LIST・SCAN・TYPE・PTTL・要素数(LLEN / SCARD / ZCARD /
 # HLEN / XLEN)しか送らず、値は読まない。Sidekiq の process の key は key の形と TYPE(hash)で見分ける(SMEMBERS は送らない)。
 # 接続の確立時に redis-client が送る CLIENT SETNAME(toybaco-redis-census)などは wrapper の外。期限切れの key に TYPE・PTTL・SCAN が触れると Redis はその key を
-# 遅延削除するが、期限切れの key は論理的には既に無いので、読める状態は変わらない(rdb_changes_since_last_save と expired_keys が
-# 同じだけ増えるので、fence の確認の差し引きにも影響しない)。key 名・値・接続元の address は出さない。DB ごとの件数(INFO keyspace と SCAN の件数)、
+# 遅延削除する。Redis は自然失効を expired_keys に記録する。key 名・値・接続元の address は出さない。DB ごとの件数(INFO keyspace と SCAN の件数)、
 # 系統(RedisKeyFamily)ごとの件数・型・要素数・TTL の分布、接続中の client の種別(RedisClientList)を 1 行 1 事実の key=value
 # (TOYBACO_REDIS_CENSUS で始まる)で返す。SCAN は DB ごとに MAX_KEYS 件か、全体で MAX_SECONDS 秒で打ち切り、打ち切ったら
 # truncated=true を出す(件数を全数と読み違えないため)。rake は Rails の初期化前にこのファイルを読むため、モジュールは入れ子で
@@ -31,8 +30,7 @@ module Toybaco # rubocop:disable Style/ClassAndModuleChildren
                      [2_592_000_000, 'ttl-le-30d']].freeze
       TTL_COLUMNS = (['ttl-none'] + TTL_BUCKETS.map(&:last) + ['ttl-gt-30d']).freeze
       COLUMNS = (['keys'] + TYPES + %w[other-type vanished items] + TTL_COLUMNS).freeze
-      # persistence の rdb_changes_since_last_save は最後の保存以降の書き込み(期限切れの削除を含む)の数。fence の後に 2 回 census を
-      # 取り、その増分が expired_keys の増分を超えなければ、書く client は残っていない(計画書の fence の確認)。server の run_id
+      # fence の後に 2 回 census を取り、最後の保存以降の変更数 rdb_changes_since_last_save が同じことを確かめる。server の run_id
       # (process の起動ごとに変わる)と persistence の rdb_last_save_time(最後の保存の時刻)も出し、2 回の間に再起動や保存が挟まった
       # 比較を census-diff が unknown にする(counter が 0 に戻るため)。
       INFO_SECTIONS = %w[server replication memory clients persistence stats].freeze

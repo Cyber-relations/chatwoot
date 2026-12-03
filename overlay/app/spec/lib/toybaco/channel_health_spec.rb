@@ -11,7 +11,9 @@ RSpec.describe Toybaco::ChannelHealth do
   let(:logger) do
     Logger.new(log, level: :info).tap { |value| value.formatter = proc { |severity, _time, _program, message| "#{severity} #{message}\n" } }
   end
-  let(:now) { Time.zone.parse('2026-10-20 10:00:00') }
+  # Keep the scenario close to the live Redis clock while preserving each relative date.
+  let!(:fixture_day) { Time.current.utc.to_date + 1 }
+  let(:now) { Time.zone.local(fixture_day.year, fixture_day.month, fixture_day.day, 10) }
 
   before { allow(Rails).to receive(:logger).and_return(logger) }
 
@@ -114,7 +116,7 @@ RSpec.describe Toybaco::ChannelHealth do
       fetch_job
       expect(marker_lines('TOYBACO_IMAP_AUTH_RECOVERED')).to eq(["INFO TOYBACO_IMAP_AUTH_RECOVERED inbox=#{channel.inbox.id} since=none\n"])
       expect(Redis::Alfred.get(auth.failures_key(channel))).to be_nil
-      expect(Redis::Alfred.get(auth.success_key(channel))).to eq('2026-10-20')
+      expect(Redis::Alfred.get(auth.success_key(channel))).to eq(fixture_day.iso8601)
 
       authentication_fails
       expect { 2.times { fetch_job } }.not_to have_enqueued_mail(AdministratorNotifications::ChannelNotificationsMailer, :email_disconnect)
@@ -144,24 +146,24 @@ RSpec.describe Toybaco::ChannelHealth do
     end
 
     it '前回成功した日が無いか今日なら、上流どおり前日から取り込む' do
-      authentication_succeeds(since: '19-Oct-2026')
+      authentication_succeeds(since: (fixture_day - 1).strftime('%d-%b-%Y'))
       expect(fetch_service).to eq([])
 
       expect(fetch_service).to eq([])
-      expect(imap).to have_received(:search).with(%w[SINCE 19-Oct-2026]).twice
+      expect(imap).to have_received(:search).with(['SINCE', (fixture_day - 1).strftime('%d-%b-%Y')]).twice
     end
 
     it '失敗が続いた後は、前回成功した日から取り込む(前日固定の窓より古いメールを取りこぼさない)' do
-      Redis::Alfred.set(auth.success_key(channel), '2026-10-14')
-      authentication_succeeds(since: '14-Oct-2026')
+      Redis::Alfred.set(auth.success_key(channel), (fixture_day - 6).iso8601)
+      authentication_succeeds(since: (fixture_day - 6).strftime('%d-%b-%Y'))
 
       expect(fetch_service).to eq([])
-      expect(Redis::Alfred.get(auth.success_key(channel))).to eq('2026-10-20')
+      expect(Redis::Alfred.get(auth.success_key(channel))).to eq(fixture_day.iso8601)
     end
 
     it '遡るのは 30 日まで' do
-      Redis::Alfred.set(auth.success_key(channel), '2026-06-01')
-      authentication_succeeds(since: '20-Sep-2026')
+      Redis::Alfred.set(auth.success_key(channel), (fixture_day - 141).iso8601)
+      authentication_succeeds(since: (fixture_day - 30).strftime('%d-%b-%Y'))
 
       expect(fetch_service).to eq([])
     end
@@ -183,7 +185,7 @@ RSpec.describe Toybaco::ChannelHealth do
           authentication_succeeds
           fetch_job
           expect(marker_lines('TOYBACO_IMAP_AUTH_RECOVERED')).to eq(["INFO TOYBACO_IMAP_AUTH_RECOVERED inbox=#{channel.inbox.id} since=none\n"])
-          expect(Redis::Alfred.get(auth.success_key(channel))).to eq('2026-10-20')
+          expect(Redis::Alfred.get(auth.success_key(channel))).to eq(fixture_day.iso8601)
           expect(marker_lines('TOYBACO_IMAP_AUTH_TRACKING_FAILED')).to be_empty
         end
       end
@@ -197,25 +199,25 @@ RSpec.describe Toybaco::ChannelHealth do
           expect { 3.times { fetch_job } }.to have_enqueued_mail(disconnect_mailer, :email_disconnect).once
         end
         expect(marker_lines('TOYBACO_IMAP_AUTH_FAILED')).to eq(["WARN TOYBACO_IMAP_AUTH_FAILED inbox=#{channel.inbox.id} consecutive=3\n"])
-        expect(Redis::Alfred.get(auth.email_key(channel))).to eq('2026-10-20')
+        expect(Redis::Alfred.get(auth.email_key(channel))).to eq(fixture_day.iso8601)
       end
     end
 
     it '1 回の上限(MAX_MESSAGES_PER_SYNC)に当たった時は、成功の日を進めず次の回も同じ窓から取る' do
-      Redis::Alfred.set(auth.success_key(channel), '2026-10-14')
+      Redis::Alfred.set(auth.success_key(channel), (fixture_day - 6).iso8601)
       max = Imap::BaseFetchEmailService::MAX_MESSAGES_PER_SYNC
       fetch_data = Struct.new(:seqno, :attr)
       headers = (1..max).map do |seqno|
         fetch_data.new(seqno, { 'BODY[HEADER]' => "Message-ID: <probe-#{seqno}@example.invalid>\r\nSubject: probe\r\n\r\n" })
       end
-      authentication_succeeds(since: '14-Oct-2026', seqnos: (1..max).to_a)
+      authentication_succeeds(since: (fixture_day - 6).strftime('%d-%b-%Y'), seqnos: (1..max).to_a)
       # 本文の取得は空で返し、上流の「Fetch failed」の経路で 1 通も作らない(上限に当たったかどうかだけを見る)。
       allow(imap).to receive(:fetch) do |set, item|
         item == 'BODY.PEEK[HEADER]' ? headers.select { |data| Array(set).include?(data.seqno) } : [fetch_data.new(set, { 'BODY[]' => nil })]
       end
 
       expect(fetch_service).to eq([])
-      expect(Redis::Alfred.get(auth.success_key(channel))).to eq('2026-10-14')
+      expect(Redis::Alfred.get(auth.success_key(channel))).to eq((fixture_day - 6).iso8601)
     end
   end
 

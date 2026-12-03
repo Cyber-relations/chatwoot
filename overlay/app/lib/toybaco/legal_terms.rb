@@ -9,7 +9,7 @@ module Toybaco # rubocop:disable Style/ClassAndModuleChildren
   # VERSION は site/terms/index.html の <meta name="toybaco-terms-version"> と同値に保つ
   # (tests/test_legal_terms_version.py)。記録は追記だけで、既存の契約キーの意味を変えない。
   module LegalTerms
-    VERSION = '2026-09-25.1'
+    VERSION = '2026-12-02.1'
     TERMS_URL = 'https://toybaco.jp/terms/'
     TOKUSHOHO_URL = 'https://toybaco.jp/tokushoho/'
     PRIVACY_URL = 'https://toybaco.jp/privacy/'

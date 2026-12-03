@@ -16,7 +16,9 @@ RSpec.describe Toybaco::LineTokenVerifyJob do
   let(:agent) { create(:user, account: account, role: :agent, email: 'line-agent@example.invalid') }
   let(:channel) { line_channel('1650000001', 'line-token-secret-value') }
   # 期限前(expiring)の案内は日本時間 9 時以上 18 時未満の回にだけ送るので、送る例は cron と同じ 10:35 JST で流す。
-  let(:daytime) { Time.utc(2026, 10, 20, 1, 35) }
+  # Anchor Rails time-travel fixtures near the live Redis clock, preserving JST boundaries.
+  let!(:fixture_day) { Time.current.utc.to_date + 1 }
+  let(:daytime) { scenario_utc(0, 1, 35) }
 
   # 上流の config/initializers/mailer.rb は SMTP_ADDRESS の無い環境を sendmail にするので、配送だけ test に替える(ops_digest_spec と同じ)。
   around do |example|
@@ -62,6 +64,11 @@ RSpec.describe Toybaco::LineTokenVerifyJob do
 
   def notice_stamp
     Redis::Alfred.get("TOYBACO_LINE_TOKEN_NOTICE::#{channel.id}")
+  end
+
+  def scenario_utc(day_offset, hour, minute)
+    date = fixture_day + day_offset
+    Time.utc(date.year, date.month, date.day, hour, minute)
   end
 
   def run_at(time)
@@ -194,13 +201,13 @@ RSpec.describe Toybaco::LineTokenVerifyJob do
     it '夜間(23:00 JST)に遅れて走った回は期限前の案内を送らず印も書かず、行は出す。次の対象の回(翌日 10:35 JST)で送る' do
       verify_returns(status: 200, body: { client_id: '1650000001', expires_in: (12 * 86_400) + 5, scope: 'P' })
 
-      run_at(Time.utc(2026, 10, 20, 14, 0))
+      run_at(scenario_utc(0, 14, 0))
       expect(ActionMailer::Base.deliveries).to be_empty
       expect(notice_stamp).to be_nil
       expect(lines).to eq(["WARN #{line('expiring', 'short_lived', 12)}"])
       expect(log.string).not_to include('TOYBACO_CHANNEL_NOTICE_FAILED')
 
-      run_at(Time.utc(2026, 10, 21, 1, 35))
+      run_at(scenario_utc(1, 1, 35))
       expect(ActionMailer::Base.deliveries.map(&:to)).to eq([['line-admin@example.invalid']])
       expect(ActionMailer::Base.deliveries.sole.decoded).to include('あと 12 日ほどで期限が切れます。')
       expect(notice_stamp).to eq("expiring:#{channel.reload.updated_at.to_i}")
@@ -208,7 +215,7 @@ RSpec.describe Toybaco::LineTokenVerifyJob do
 
     it '境目: 08:59 は送らず 09:00 は送り、17:59 は送り 18:00 は送らない(ENV の TZ と Time.zone に依らない)' do
       verify_returns(status: 200, body: { client_id: '1650000001', expires_in: (12 * 86_400) + 5, scope: 'P' })
-      boundaries = [Time.utc(2026, 10, 20, 23, 59), Time.utc(2026, 10, 21, 0, 0), Time.utc(2026, 10, 21, 8, 59), Time.utc(2026, 10, 21, 9, 0)]
+      boundaries = [scenario_utc(0, 23, 59), scenario_utc(1, 0, 0), scenario_utc(1, 8, 59), scenario_utc(1, 9, 0)]
 
       sent = [%w[UTC UTC], %w[Asia/Tokyo Asia/Tokyo]].map do |tz, zone|
         with_modified_env('TZ' => tz) do
@@ -229,7 +236,7 @@ RSpec.describe Toybaco::LineTokenVerifyJob do
     it '無効(invalid)の案内は受信も返信も止まっているので、夜間の回でも送る' do
       verify_returns(status: 401, body: { error: 'invalid_token' })
 
-      run_at(Time.utc(2026, 10, 20, 14, 0))
+      run_at(scenario_utc(0, 14, 0))
       expect(ActionMailer::Base.deliveries.sole.decoded).to include('のチャネルアクセストークンが無効になっています。')
       expect(notice_stamp).to eq("invalid:#{channel.reload.updated_at.to_i}")
     end

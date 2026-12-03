@@ -12,7 +12,9 @@ RSpec.describe Toybaco::InstagramTokenRefreshJob do
   let(:logger) do
     Logger.new(log, level: :info).tap { |value| value.formatter = proc { |severity, _time, _program, message| "#{severity} #{message}\n" } }
   end
-  let(:now) { Time.zone.parse('2026-10-20 04:25:00') }
+  # Anchor Rails time-travel fixtures near the live Redis clock, preserving local hours.
+  let!(:fixture_day) { Time.current.utc.to_date + 1 }
+  let(:now) { Time.zone.local(fixture_day.year, fixture_day.month, fixture_day.day, 4, 25) }
   let(:account) { create(:account) }
   let(:refresh_url) { 'https://graph.instagram.com/refresh_access_token' }
   let(:mailer) { AdministratorNotifications::ChannelNotificationsMailer }
@@ -72,6 +74,11 @@ RSpec.describe Toybaco::InstagramTokenRefreshJob do
 
   def notice_failures
     log.string.lines.grep(/TOYBACO_CHANNEL_NOTICE_FAILED/)
+  end
+
+  def scenario_utc(day_offset, hour, minute)
+    date = fixture_day + day_offset
+    Time.utc(date.year, date.month, date.day, hour, minute)
   end
 
   def run_at_utc(time)
@@ -428,10 +435,10 @@ RSpec.describe Toybaco::InstagramTokenRefreshJob do
       stub_request(:get, refresh_url).with(query: hash_including({})).to_return(status: 500, body: '')
       channel = instagram(expires_in: 6 * 86_400)
 
-      run_at_utc(Time.utc(2026, 10, 20, 16, 25))
+      run_at_utc(scenario_utc(0, 16, 25))
       expect(ActionMailer::Base.deliveries).to be_empty
       expect(notice_stamp(channel)).to be_nil
-      run_at_utc(Time.utc(2026, 10, 21, 0, 25))
+      run_at_utc(scenario_utc(1, 0, 25))
       expect(line_for(channel)).to eq(["WARN TOYBACO_INSTAGRAM_TOKEN status=expiring inbox=#{channel.inbox.id} days_left=5\n"] * 2)
       expect(ActionMailer::Base.deliveries.map(&:to)).to eq([['ig-admin@example.invalid']])
       expect(notice_stamp(channel)).to eq(channel.reload.expires_at.to_i.to_s)
@@ -440,7 +447,7 @@ RSpec.describe Toybaco::InstagramTokenRefreshJob do
     it '日本時間の境目: 08:59 は送らず 09:00 は送り、17:59 は送り 18:00 は送らない(ENV の TZ と Time.zone に依らない)' do
       stub_request(:get, refresh_url).with(query: hash_including({})).to_return(status: 500, body: '')
       channel = instagram(expires_in: 6 * 86_400)
-      boundaries = [Time.utc(2026, 10, 20, 23, 59), Time.utc(2026, 10, 21, 0, 0), Time.utc(2026, 10, 21, 8, 59), Time.utc(2026, 10, 21, 9, 0)]
+      boundaries = [scenario_utc(0, 23, 59), scenario_utc(1, 0, 0), scenario_utc(1, 8, 59), scenario_utc(1, 9, 0)]
 
       sent = [%w[UTC UTC], %w[Asia/Tokyo Asia/Tokyo]].map do |tz, zone|
         with_modified_env('TZ' => tz) do
@@ -461,7 +468,7 @@ RSpec.describe Toybaco::InstagramTokenRefreshJob do
     it '失効(expired)の再認証の通知は、日本時間の対象の外の回(01:25 JST)でも prompt_reauthorization! で出す' do
       channel = instagram(expires_in: -2 * 86_400)
 
-      expect { run_at_utc(Time.utc(2026, 10, 20, 16, 25)) }.to have_enqueued_mail(mailer, :instagram_disconnect).once
+      expect { run_at_utc(scenario_utc(0, 16, 25)) }.to have_enqueued_mail(mailer, :instagram_disconnect).once
       expect(channel.reauthorization_required?).to be(true)
       expect(line_for(channel)).to eq(["WARN TOYBACO_INSTAGRAM_TOKEN status=expired inbox=#{channel.inbox.id} days_left=-3\n"])
     end
