@@ -68,11 +68,23 @@ const REVIEWED_FINDINGS = Object.freeze([
     id, canonical_id, fixed: '8.1.4.1, 8.0.5.2',
   })),
 ]);
+// The DB used by publisher 47063139183 (2026-12-03) merged GHSA-f3w6-w445-fwh9 into CVE-2026-122006: the GHSA row is gone
+// and the CVE row carries the GHSA's own fixed-range spelling. GitHub's reviewed advisory GHSA-f3w6-w445-fwh9 lists exactly
+// the identifiers GHSA-f3w6-w445-fwh9 and CVE-2026-122006 (reviewed 2026-12-03). Only this ID may stand in for its canonical
+// finding, only while the canonical row is absent, and only with the canonical package, version, severity and fixed range.
+// With both rows present the alias keeps its 2026-11-13 contract above. The other three aliases never replace a GHSA.
+export const RAILS_MERGED_ALIASES = Object.freeze({ 'CVE-2026-122006': 'GHSA-f3w6-w445-fwh9' });
+const MERGED_FINDINGS = Object.freeze(Object.entries(RAILS_MERGED_ALIASES).map(([id, canonical_id]) => Object.freeze({
+  ...EXPECTED_FINDINGS.find(finding => finding.id === canonical_id), id, canonical_id, merged: true,
+})));
 function reviewedFindings(ids) {
   assert.equal(new Set(ids).size, ids.length, 'each raw advisory ID occurs once');
   assert.deepEqual(ids.filter(id => !REVIEWED_FINDINGS.some(finding => finding.id === id)), [], 'unreviewed advisory IDs');
-  assert.ok(ADVISORIES.every(id => ids.includes(id)), 'all seven canonical advisories remain required');
-  return REVIEWED_FINDINGS.filter(finding => ids.includes(finding.id));
+  const merged = MERGED_FINDINGS.filter(finding => ids.includes(finding.id) && !ids.includes(finding.canonical_id));
+  assert.ok(ADVISORIES.every(id => ids.includes(id) || merged.some(finding => finding.canonical_id === id)),
+    'all seven canonical advisories remain required');
+  return REVIEWED_FINDINGS.filter(finding => ids.includes(finding.id))
+    .map(finding => merged.find(row => row.id === finding.id) || finding);
 }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const canonical = value => JSON.stringify(sort(value));
@@ -386,7 +398,8 @@ export function makeVex(binding, context, preparedSha, railsPreparedSha, finding
       statement(finding.id, finding.purl, 'Official fix backport ' + finding.fix + '; exact-image proof SHA256 ' +
         hash(finding.name === 'ruby_llm' ? preparedSha : railsPreparedSha) + '. ' + finding.name + ' remains ' + finding.version +
         '; raw scanner still reports the version-based finding.' +
-        (finding.canonical_id ? ' Reviewed alias of ' + finding.canonical_id + '.' : ''))) };
+        (finding.canonical_id ? ' Reviewed alias of ' + finding.canonical_id +
+          (finding.merged ? ', reported in place of it.' : '.') : ''))) };
 }
 export function validateVex(vex, binding, context, preparedSha, railsPreparedSha, findingIds = ADVISORIES) {
   equal(vex, makeVex(binding, context, preparedSha, railsPreparedSha, findingIds), 'only generated exact-artifact fixed VEX accepted');

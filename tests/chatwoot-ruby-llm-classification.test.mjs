@@ -211,6 +211,72 @@ for (const alias of observedAliases) {
   }
 }
 console.log('Chatwoot Rails aliases: PASS (four observed aliases, all 16 subsets, 7..11 raw findings, VEX coverage, 48 negative cases)');
+// Publisher 47063139183 (2026-12-03): the newer DB reports GHSA-f3w6-w445-fwh9 only as CVE-2026-122006, with the GHSA's own
+// fixed-range spelling; GitHub's reviewed GHSA-f3w6-w445-fwh9 lists exactly these two identifiers. These literals are
+// independent of the evaluator's maps. The other three aliases keep the 2026-11-13 shape next to their GHSA rows.
+const mergedCanonical = 'GHSA-f3w6-w445-fwh9', mergedId = 'CVE-2026-122006';
+const mergedFix = 'ea8c40121ce53a3d0255cd4eb6d13bfe3bc01776';
+export function addMergedRailsAlias(report, { keepOtherAliases = true } = {}) {
+  const rows = report.Results[1].Vulnerabilities, index = rows.findIndex(row => row.VulnerabilityID === mergedCanonical);
+  assert.ok(index >= 0); rows.splice(index, 1);
+  if (keepOtherAliases) addObservedRailsAliases(report, observedAliases.filter(alias => alias[0] !== mergedId));
+  rows.push({ VulnerabilityID: mergedId, Severity: 'CRITICAL', PkgName: 'activestorage', InstalledVersion: '7.2.3.2',
+    FixedVersion: '~> 8.0.5, >= 8.0.5.2, >= 8.1.4.1', PkgPath: railsSpec('activestorage').slice(1),
+    PkgIdentifier: { PURL: railsPurl('activestorage'), UID: 'activestorage-id' } });
+}
+for (const [keepOtherAliases, count] of [[true, 10], [false, 7]]) {
+  const input = fixture(); addMergedRailsAlias(input.raw, { keepOtherAliases });
+  input.raw.Results[1].Vulnerabilities.reverse();
+  const original = clone(input.raw), output = evaluate(input);
+  assert.deepEqual(output.classification.counts, { raw_critical: 1, raw_high: count - 1, source_verified_fixed: count,
+    unresolved_critical: 0, unresolved_high: 0 });
+  assert.deepEqual(input.raw, original); assert.deepEqual(output.classification.raw_report, original);
+  const ids = output.classification.evaluated_findings.map(row => row.finding.VulnerabilityID);
+  assert.ok(ids.includes(mergedId) && !ids.includes(mergedCanonical));
+  const row = output.classification.evaluated_findings.find(row => row.finding.VulnerabilityID === mergedId);
+  assert.equal(row.canonical_advisory, mergedCanonical); assert.equal(row.upstream_fix_commit, mergedFix);
+  const statement = output.vex.statements.find(statement => statement.vulnerability.name === mergedId);
+  assert.equal(output.vex.statements.length, count);
+  assert.deepEqual(statement.products[0].subcomponents, [{ '@id': railsPurl('activestorage') }]);
+  assert.ok(statement.status_notes.endsWith('Reviewed alias of ' + mergedCanonical + ', reported in place of it.'));
+  assert.ok(statement.status_notes.includes(mergedFix) && statement.status_notes.includes(input.hashes.installed_rails_proof));
+  const verify = vex => validateVex(vex, output.classification.bindings, input.context,
+    input.hashes.installed_proof, input.hashes.installed_rails_proof, ids);
+  verify(output.vex);
+  const plain = clone(output.vex); plain.statements.find(s => s.vulnerability.name === mergedId).status_notes =
+    statement.status_notes.replace(', reported in place of it.', '.');
+  assert.throws(() => verify(plain), 'a merged row is not described as an ordinary alias');
+}
+// The 2026-11-13 shape still yields the ordinary alias note, so earlier classifications keep their exact bytes.
+{
+  const input = fixture(); addObservedRailsAliases(input.raw);
+  const statement = evaluate(input).vex.statements.find(statement => statement.vulnerability.name === mergedId);
+  assert.ok(statement.status_notes.endsWith('Reviewed alias of ' + mergedCanonical + '.'));
+}
+for (const [label, mutate] of [
+  ['merged row with the alias spelling', (_x, row) => { row.FixedVersion = '8.1.4.1, 8.0.5.2'; }],
+  ['merged row with another fixed range', (_x, row) => { row.FixedVersion = '>= 7.2.3.3'; }],
+  ['merged row downgraded to HIGH', (_x, row) => { row.Severity = 'HIGH'; }],
+  ['merged row on another gem', (_x, row) => { row.PkgName = 'activesupport'; row.PkgIdentifier = { PURL: railsPurl('activesupport'), UID: 'activesupport-id' }; }],
+  ['merged row on another version', (_x, row) => { row.InstalledVersion = '7.2.3.1'; }],
+  ['merged row on another instance', (_x, row) => { row.PkgIdentifier.UID = 'other'; }],
+  ['merged row on another path', (_x, row) => { row.PkgPath = '/other/spec.gemspec'; }],
+  ['merged row reported twice', (x, row) => { x.raw.Results[1].Vulnerabilities.push(clone(row)); }],
+  ['merged row next to its GHSA with the GHSA spelling', (x, row) => { x.raw.Results[1].Vulnerabilities.push({ ...clone(row),
+    VulnerabilityID: mergedCanonical, PkgIdentifier: { ...row.PkgIdentifier } }); }],
+  ['canonical and merged row both missing', x => { x.raw.Results[1].Vulnerabilities =
+    x.raw.Results[1].Vulnerabilities.filter(row => row.VulnerabilityID !== mergedId); }],
+  ['another alias cannot stand in for its GHSA', x => { x.raw.Results[1].Vulnerabilities =
+    x.raw.Results[1].Vulnerabilities.filter(row => row.VulnerabilityID !== 'GHSA-8474-xrp6-wh69'); }],
+  ['merged row without source proof', x => { x.railsProof.files.find(file => file.advisory === mergedCanonical).sha256 = '0'.repeat(64); }],
+  ['merged row hides an unknown finding', x => { x.raw.Results[1].Vulnerabilities.push({ VulnerabilityID: 'CVE-2026-140016',
+    Severity: 'CRITICAL', PkgName: 'websocket-driver', InstalledVersion: '0.8.2', FixedVersion: '0.9.0' }); }],
+]) {
+  const input = fixture(); addMergedRailsAlias(input.raw);
+  const row = input.raw.Results[1].Vulnerabilities.find(row => row.VulnerabilityID === mergedId);
+  mutate(input, row); assert.throws(() => evaluate(input), mergedId + ': ' + label);
+}
+console.log('Chatwoot Rails merged alias: PASS (CVE-2026-122006 in place of GHSA-f3w6-w445-fwh9, 7 and 10 raw findings, VEX note, 13 negative cases)');
 // One failed scan can have several new IDs; report all of them, including an unrelated dependency finding.
 const unreviewed = fixture(); addObservedRailsAliases(unreviewed.raw);
 unreviewed.raw.Results[1].Vulnerabilities.push(
