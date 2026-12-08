@@ -78,7 +78,12 @@ const PUSH_PATH_BLOCKS = Object.freeze([
   Object.freeze({ public: pathLines(['scripts/harden-chatwoot-runtime-gems.rb']),
     private: pathLines(['scripts/harden-chatwoot-runtime-gems.rb', ...PRIVATE_ONLY_PATHS.slice(1)]) }),
 ]);
-const ECR_SUBJECT = '951034765053.dkr.ecr.ap-northeast-1.amazonaws.com/toybaco/chatwoot';
+// The image repository comes from a repository variable (checked in the workflow); no AWS account in this file.
+const ECR_SUBJECT = '${{ env.ECR_REPOSITORY }}';
+// The one other github.com URL: the pinned cosign release asset (sha256-checked) for the KMS signature.
+const COSIGN_RELEASE = 'https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64';
+const COSIGN_SHA256 = '318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6';
+const KMS_SIGN_STEP = 'KMS鍵でimage・SLSA provenance・SPDX SBOMを署名し検証';
 // The shipped runtime: Alpine 3.22 with upstream's Ruby 3.4.4, pinned by digest; the upstream image supplies the code
 // and every build-only stage. alpine-release stays at this base image's own build (docs/chatwoot-runtime-os-policy.md),
 // so the SBOM distro, Trivy --distro and the evaluator bind one fixed release that point releases do not move.
@@ -280,7 +285,7 @@ function repositoryReferences(workflowSource) {
       ...values(workflowSource, REPOSITORY_KEY),
     ],
     urls: values(workflowSource, /(?:github|githubusercontent)\.com\/([\w.-]+\/[\w.-]+)/g),
-    subjects: values(workflowSource, /^[ \t]*subject-name:[ \t]*(\S+)[ \t]*$/gm),
+    subjects: values(workflowSource, /^[ \t]*subject-name:[ \t]*(\S(?:[^\n]*\S)?)[ \t]*$/gm),
   };
 }
 
@@ -296,7 +301,10 @@ function repositoryMode(workflowSource, repository) {
   assert.ok(mode, `the attestation identity must be one of the two repositories: ${identity}`);
   assert.deepEqual(references.checks, Array(4).fill([identity]), 'every attestation check must name this repository once');
   assert.deepEqual(references.arguments, Array(4).fill(identity), 'no other repository argument may be given');
-  assert.deepEqual(references.urls, [identity], 'no other repository may be named');
+  assert.equal(count(workflowSource, new RegExp(COSIGN_RELEASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')), 1,
+    'the cosign release is named once, as the exact pinned asset');
+  assert.deepEqual(references.urls.filter(url => url !== 'sigstore/cosign'), [identity], 'no other repository may be named');
+  assert.equal(references.urls.length, 2, 'the identity and the pinned cosign release only');
   assert.equal(count(workflowSource, /Cyber-relations\//g), 5, 'no other repository of the organization may be named');
   assert.deepEqual(references.subjects, Array(4).fill(ECR_SUBJECT), 'every attestation subject must be the published image');
   if (repository === null) return mode;
@@ -629,13 +637,33 @@ function validate(workflowSource, gateSource, { repository = process.env.GITHUB_
   }
   assert.equal(count(publish, new RegExp(`uses: ${ACTIONS.attest}`, 'g')), 4);
   assert.equal(count(publish, /push-to-registry: true/g), 4);
-  assert.equal(
-    count(
-      publish,
-      /subject-name: 951034765053\.dkr\.ecr\.ap-northeast-1\.amazonaws\.com\/toybaco\/chatwoot/g,
-    ),
-    4,
-  );
+  assert.equal(count(publish, /subject-name: \$\{\{ env\.ECR_REPOSITORY \}\}\n/g), 4);
+  // No AWS account or ARN in the workflow: the targets are repository variables of one account, checked before use.
+  assert.doesNotMatch(workflowSource, /[0-9]{12}\.dkr\.ecr|arn:aws:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:|'[0-9]{12}'/,
+    'no AWS account or ARN in the workflow');
+  for (const variable of ['ECR_REPOSITORY: ${{ vars.TOYBACO_CHATWOOT_ECR_REPOSITORY }}',
+    'PUBLISHER_ROLE_ARN: ${{ vars.TOYBACO_CHATWOOT_PUBLISHER_ROLE_ARN }}',
+    'SIGNING_KEY_ARN: ${{ vars.TOYBACO_CHATWOOT_SIGNING_KEY_ARN }}']) {
+    assert.equal(count(publish, new RegExp(`^      ${variable.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'gm')), 1, variable);
+  }
+  assert.equal(count(publish, /role-to-assume: \$\{\{ env\.PUBLISHER_ROLE_ARN \}\}\n/g), 2);
+  assert.equal(count(publish, /registries: \$\{\{ steps\.aws_target\.outputs\.account \}\}\n/g), 1);
+  const targets = publish.indexOf('      - name: 公開先のrepository variablesを確認\n');
+  assert.ok(targets > 0 && targets < publish.indexOf('GitHub OIDCで本番publisher roleを取得'), 'the variables are checked before the OIDC session');
+  for (const check of ['^([0-9]{12})\\.dkr\\.ecr\\.ap-northeast-1\\.amazonaws\\.com/toybaco/chatwoot$',
+    '"arn:aws:iam::${account}:role/toybaco-github-actions-chatwoot-ecr"', '^arn:aws:kms:ap-northeast-1:${account}:key/']) {
+    assert.ok(publish.includes(check), `variable check missing: ${check}`);
+  }
+  // The KMS signature: after the GitHub attestations are verified, with the pinned cosign and the shared sign-image.sh.
+  assert.ok(publish.includes(`printf '%s  %s\\n' ${COSIGN_SHA256} "$dir/cosign" | sha256sum --check --strict`));
+  const kms = publish.indexOf(`      - name: ${KMS_SIGN_STEP}\n`);
+  assert.ok(kms > publish.indexOf('      - name: GitHub OCI provenance・SBOM署名を標準検証\n'), 'KMS signature after the GitHub attestation check');
+  for (const required of ['key="awskms:///$SIGNING_KEY_ARN"', 'COSIGN="$RUNNER_TEMP/cosign/cosign" EXPECT_SOURCE_TREE="$CHATWOOT_SOURCE_TREE" \\',
+    'bash scripts/sign-image.sh "$key" "$key" "$ECR_REPOSITORY@$IMAGE_DIGEST" "$provenance" \\', '"$RUNNER_TEMP/toybaco-chatwoot.spdx.json"']) {
+    assert.ok(publish.slice(kms).includes(required), `KMS signature contract missing: ${required}`);
+  }
+  assert.equal(count(publish, /sign-image\.sh/g), 1);
+  assert.doesNotMatch(publish.slice(kms), /COSIGN_EXPERIMENTAL|--tlog-upload=true|rekor/i);
   assert.equal(count(publish, /gh attestation verify/g), 4);
   assert.equal(count(publish, /--cert-identity "\$identity"/g), 4);
   assert.equal(count(publish, /--source-digest "\$REPOSITORY_COMMIT"/g), 4);

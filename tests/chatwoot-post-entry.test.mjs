@@ -5698,8 +5698,10 @@ for (const [label, usage, expected] of [
   const details = about.querySelector('details'); assert.ok(details); assert.equal(details.getAttribute('open'), null);
   assert.match(collectText(details), /個別条件/);
   const links = [...about.querySelectorAll('a')].map(a => a.href);
-  assert.ok(links.includes('https://app.staging.toybaco.jp/toybaco/source'));
-  assert.ok(links.includes('https://post.staging.toybaco.jp/api/toybaco/source'));
+  // Chatwoot (MIT) shows its upstream LICENSE only; the Postiz (AGPL-3.0) source goes to signed-in users.
+  assert.ok(links.includes('https://github.com/chatwoot/chatwoot/blob/b354a9550e1fb59fa537a9c384232cb076213e72/LICENSE'));
+  assert.ok(!links.some(href => href.startsWith('https://app.staging.toybaco.jp/toybaco/source')));
+  assert.deepEqual(links.filter(href => href.includes('/toybaco/source')), ['https://post.staging.toybaco.jp/api/toybaco/source']);
   env.window.location.pathname = '/app/accounts/2/inbox'; env.api.afterNavChange();
   assert.equal(env.document.querySelector('[data-toybaco-aux-view]'), null);
   assert.equal(input.getAttribute('inert'), null);
