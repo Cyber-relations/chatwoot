@@ -251,7 +251,7 @@ db496750d482a09391905fe5b3344d6387b45947b3bdf53c6ccd1d4125a3f5f2	0644	file	overl
 fca9df101cb21ab9edf6cac805d563300c497d05e6d1562eebc51534dea7839c	0644	file	overlay/app/app/javascript/v3/views/auth/password/Edit.vue
 5ae1f599faeea8d2b2a4a16985dd92dfd478e5de6f5dac9f51937fb219b232de	0644	file	overlay/app/app/javascript/v3/views/auth/reset/password/Index.vue
 11f7c467ebc9ebddb86211cfd45056600ec735b2d4d1861a6d380f59db9a9e82	0644	file	overlay/app/app/javascript/v3/views/auth/signup/components/Signup/Form.vue
-ec5a419611809e5b44115f07feee74fe60326c3f2d6a26a704ffa6f6fbfb63e7	0644	file	overlay/app/app/javascript/v3/views/login/Index.vue
+84b1ac05b19b52792905c6305712f6fddac21d5b9924e0e3d9952b0bf0b938b5	0644	file	overlay/app/app/javascript/v3/views/login/Index.vue
 80454b062cd01fc2362202ca89d295b7124db1b461369d020db35a00d8981204	0644	file	overlay/app/app/javascript/widget/api/contacts.js
 463b554564b8c94a07f8ceca3d653bd625af281c5e3771f12553c1ee5b112b54	0644	file	overlay/app/app/javascript/widget/components/AgentMessage.vue
 34259938f2ab854aaed05c64b80a488ab9fdc3f0416e1ae80b1bbf3b19f2efd9	0644	file	overlay/app/app/javascript/widget/components/ChatAttachment.vue
@@ -1165,7 +1165,7 @@ eb5543c9167bfe812a17c7318196f1046cf064364bb4e53d051dc54de95638b6	0644	file	overl
 1e09e21b00c4f9b82324b04e16df1944bb32475075c924e7725be1b296cb1b34	0644	file	overlay/app/public/brand-assets/toybaco-plan-change.js
 8df6f6a144be8e1ff75bc3d043fdee0e12779abfd1d21a28e3ad7eb790d1a424	0644	file	overlay/app/public/brand-assets/toybaco-pointer-guide.css
 494de6f79aa954895c93d34de99a5704a047e0211d3c7bfee39f1270572ca39f	0644	file	overlay/app/public/brand-assets/toybaco-pointer-guide.mjs
-467f0ab2c58e23bdaead42aa67a870f76cb0479eff04ccff676cd6b6501d367e	0644	file	overlay/app/public/brand-assets/toybaco-post-entry.js
+831a198bfdd1fd1a7ca904012dc62443b52f14ebe64e4daafe8315fc114c4ad1	0644	file	overlay/app/public/brand-assets/toybaco-post-entry.js
 8ffa5b4fd03aca49811c79480ec61de38f6fb2e30d39c1afe09e6a2594ff1f56	0644	file	overlay/app/public/browserconfig.xml
 07b2418d53d5b89a674248f7fb9b03659144b40684227319aa37445ce42e401f	0644	file	overlay/app/public/favicon-16x16.png
 77027f004410e1769bcdae65cc07926ff7630aaf924fa86c80521f0955a55166	0644	file	overlay/app/public/favicon-32x32.png

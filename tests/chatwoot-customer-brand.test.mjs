@@ -86,6 +86,23 @@ test('profile, shortcuts, appearance and logout remain operable', () => {
   assert.deepEqual(events, ['openKeyShortcutModal', 'appearance_settings', 'logout']);
 });
 
+test('the login page links to the licenses (About) on the posting origin the server put on the page', () => {
+  const login = read('app/javascript/v3/views/login/Index.vue');
+  const body = login.match(/\n    toybacoLicensesUrl\(\) \{\n([\s\S]*?)\n    \},\n/)[1];
+  const url = origin => vm.runInNewContext(`(function () {\n${body}\n})()`, { window: { TOYBACO_POST_URL: origin }, URL });
+  assert.equal(url('https://post.toybaco.jp'), 'https://post.toybaco.jp/api/toybaco/about');
+  assert.equal(url('https://post.staging.toybaco.jp'), 'https://post.staging.toybaco.jp/api/toybaco/about');
+  assert.equal(url('http://localhost:5000'), 'http://localhost:5000/api/toybaco/about');
+  for (const bad of [undefined, '', 'https://post.toybaco.jp/x', 'javascript:alert(1)', 'not a url', 'ftp://post.toybaco.jp']) {
+    assert.equal(url(bad), '', String(bad));
+  }
+  const nav = login.match(/<nav\n\s+aria-label="([^"]+)"[\s\S]*?<\/nav>/);
+  assert.equal(nav[1], 'Toybaco（トイバコ）の利用規約・プライバシーポリシー・ライセンス情報');
+  const links = [...nav[0].matchAll(/<a\n([\s\S]*?)>\n\s+([^<]+?)\n\s+<\/a>/g)].map(match => [match[1].replace(/\s+/g, ' ').trim(), match[2]]);
+  assert.deepEqual(links.map(link => link[1]), ['利用規約 / Terms of Service', 'プライバシーポリシー / Privacy Policy', 'ライセンス情報 / Licenses']);
+  assert.equal(links[2][0], 'v-if="toybacoLicensesUrl" :href="toybacoLicensesUrl" class="text-n-brand underline underline-offset-4"');
+});
+
 test('every product help link resolves to a packaged page and real section', () => {
   const guide = read('public/toybaco-help.html');
   const sections = [...guide.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
