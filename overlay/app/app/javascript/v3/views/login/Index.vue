@@ -108,6 +108,19 @@ export default {
     showSamlLogin() {
       return this.allowedLoginMethods.includes('saml');
     },
+    toybacoLicensesUrl() {
+      // The About page of the posting service lists the licenses and the source download, for everyone.
+      // The server puts the checked posting origin on this page; without it the link is not shown.
+      const origin = window.TOYBACO_POST_URL;
+      try {
+        const url = new URL('/api/toybaco/about', origin);
+        return typeof origin === 'string' && url.origin === origin && /^https?:$/.test(url.protocol)
+          ? url.href
+          : '';
+      } catch (error) {
+        return '';
+      }
+    },
   },
   created() {
     if (this.ssoAuthToken) {
@@ -436,7 +449,7 @@ export default {
       </p>
     </section>
     <nav
-      aria-label="Toybaco（トイバコ）の利用規約・プライバシーポリシー"
+      aria-label="Toybaco（トイバコ）の利用規約・プライバシーポリシー・ライセンス情報"
       class="flex flex-wrap justify-center gap-x-6 gap-y-3 px-6 mt-6 text-sm text-center"
     >
       <a
@@ -450,6 +463,13 @@ export default {
         class="text-n-brand underline underline-offset-4"
       >
         プライバシーポリシー / Privacy Policy
+      </a>
+      <a
+        v-if="toybacoLicensesUrl"
+        :href="toybacoLicensesUrl"
+        class="text-n-brand underline underline-offset-4"
+      >
+        ライセンス情報 / Licenses
       </a>
     </nav>
   </main>

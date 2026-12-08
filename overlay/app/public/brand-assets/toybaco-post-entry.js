@@ -2090,14 +2090,16 @@
     details.setAttribute('data-toybaco-about-licenses', '1');
     details.appendChild(auxiliaryText('summary', 'ライセンス情報'));
     details.appendChild(auxiliaryText('p', 'トイバコは以下のオープンソースソフトウェアを利用しています。追加の機能・依存ソフトウェアの個別条件は、各ライセンス本文を参照してください。'));
+    // Chatwoot(MIT)はソースを渡す義務が無いので上流の LICENSE だけを示す。Postiz(AGPL-3.0)の対応ソースは、
+    // Postiz の backend がログインの有無にかかわらず渡す。
     [
-      ['問い合わせ対応', 'Chatwoot / MIT', 'https://github.com/chatwoot/chatwoot/blob/b354a9550e1fb59fa537a9c384232cb076213e72/LICENSE', new URL('/toybaco/source', window.location.origin).href],
-      ['投稿管理', 'Postiz / AGPL-3.0', 'https://www.gnu.org/licenses/agpl-3.0.html', new URL('/api/toybaco/source', POST_ORIGIN).href]
+      ['問い合わせ対応', 'Chatwoot / MIT', [['ライセンス本文', 'https://github.com/chatwoot/chatwoot/blob/b354a9550e1fb59fa537a9c384232cb076213e72/LICENSE']]],
+      ['投稿管理', 'Postiz / AGPL-3.0', [['ライセンス本文', 'https://www.gnu.org/licenses/agpl-3.0.html'], ['対応するソース', new URL('/api/toybaco/source', POST_ORIGIN).href]]]
     ].forEach(function (item) {
       var section = document.createElement('section');
       section.appendChild(auxiliaryText('h2', item[0]));
       section.appendChild(auxiliaryText('p', item[1]));
-      [['ライセンス本文', item[2]], ['対応するソース', item[3]]].forEach(function (link) {
+      item[2].forEach(function (link) {
         var a = document.createElement('a'); a.textContent = link[0]; a.href = link[1];
         a.target = '_blank'; a.rel = 'noopener noreferrer'; a.setAttribute('data-toybaco-aux-link', '1');
         section.appendChild(a);

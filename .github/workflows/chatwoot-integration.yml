@@ -21,6 +21,7 @@ on:
       - 'scripts/verify-chatwoot-ruby-llm-classification.mjs'
       - 'scripts/chatwoot-alpine-status.py'
       - 'scripts/spdx-os-source.py'
+      - 'scripts/sign-image.sh'
       - 'config/chatwoot-runtime-apk.txt'
       - 'config/chatwoot-runtime-apk-cve-floors.tsv'
       - 'config/chatwoot-runtime-apk-unowned-files.tsv'
@@ -102,9 +103,12 @@ jobs:
       contents: read
       id-token: write
     env:
-      AWS_ACCOUNT_ID: '951034765053'
       AWS_REGION: ap-northeast-1
-      ECR_REPOSITORY: 951034765053.dkr.ecr.ap-northeast-1.amazonaws.com/toybaco/chatwoot
+      # The AWS account, role and signing key are repository variables, checked by the first step after the
+      # source recheck; nothing in this file names them.
+      ECR_REPOSITORY: ${{ vars.TOYBACO_CHATWOOT_ECR_REPOSITORY }}
+      PUBLISHER_ROLE_ARN: ${{ vars.TOYBACO_CHATWOOT_PUBLISHER_ROLE_ARN }}
+      SIGNING_KEY_ARN: ${{ vars.TOYBACO_CHATWOOT_SIGNING_KEY_ARN }}
       ECR_REPOSITORY_NAME: toybaco/chatwoot
       REPOSITORY_COMMIT: ${{ github.sha }}
       IMAGE_TAG: sha-${{ github.sha }}-${{ github.run_number }}
@@ -244,6 +248,32 @@ jobs:
           printf 'repository_tree=%s\n' "$repository_tree" >> "$GITHUB_OUTPUT"
           printf 'control_sha=%s\n' "$control_sha" >> "$GITHUB_OUTPUT"
 
+      - name: 公開先のrepository variablesを確認
+        id: aws_target
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$ECR_REPOSITORY" =~ ^([0-9]{12})\.dkr\.ecr\.ap-northeast-1\.amazonaws\.com/toybaco/chatwoot$ ]] || {
+            echo '::error::vars.TOYBACO_CHATWOOT_ECR_REPOSITORYが本番Chatwoot ECRの形ではありません。'; exit 1; }
+          account="${BASH_REMATCH[1]}"
+          [[ "$PUBLISHER_ROLE_ARN" == "arn:aws:iam::${account}:role/toybaco-github-actions-chatwoot-ecr" ]] || {
+            echo '::error::vars.TOYBACO_CHATWOOT_PUBLISHER_ROLE_ARNが同じaccountのpublisher roleではありません。'; exit 1; }
+          [[ "$SIGNING_KEY_ARN" =~ ^arn:aws:kms:ap-northeast-1:${account}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || {
+            echo '::error::vars.TOYBACO_CHATWOOT_SIGNING_KEY_ARNが同じaccountのKMS鍵ARNではありません。'; exit 1; }
+          printf 'account=%s\n' "$account" >> "$GITHUB_OUTPUT"
+
+      - name: 固定cosignを取得しSHA-256を確認
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          dir="$RUNNER_TEMP/cosign"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+            --output "$dir/cosign" https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
+          printf '%s  %s\n' 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 "$dir/cosign" | sha256sum --check --strict
+          chmod 0755 "$dir/cosign"
+          "$dir/cosign" version | grep -Fq 'v3.1.6'
+
       # 表示だけで判定には使わない(CW-1)。版はSBOMのdistroとTrivyの--distroと同じ固定値
       # (出荷するruntimeのalpine-releaseはbase imageの版のまま。docs/chatwoot-runtime-os-policy.md)。
       - name: Alpine branchのEOLをStep Summaryへ出す(出荷は止めない)
@@ -252,7 +282,7 @@ jobs:
       - name: GitHub OIDCで本番publisher roleを取得
         uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
         with:
-          role-to-assume: arn:aws:iam::951034765053:role/toybaco-github-actions-chatwoot-ecr
+          role-to-assume: ${{ env.PUBLISHER_ROLE_ARN }}
           aws-region: ap-northeast-1
           role-session-name: toybaco-chatwoot-${{ github.run_id }}
           role-duration-seconds: 3600
@@ -261,7 +291,7 @@ jobs:
       - name: 固定ECR registryへlogin
         uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.0.1
         with:
-          registries: '951034765053'
+          registries: ${{ steps.aws_target.outputs.account }}
           registry-type: private
           mask-password: true
 
@@ -319,7 +349,7 @@ jobs:
       - name: scan前に本番publisher roleを再取得
         uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
         with:
-          role-to-assume: arn:aws:iam::951034765053:role/toybaco-github-actions-chatwoot-ecr
+          role-to-assume: ${{ env.PUBLISHER_ROLE_ARN }}
           aws-region: ap-northeast-1
           role-session-name: toybaco-chatwoot-scan-${{ github.run_id }}
           role-duration-seconds: 3600
@@ -334,7 +364,7 @@ jobs:
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           described_digest="$(aws ecr describe-images \
             --region "$AWS_REGION" \
-            --registry-id "$AWS_ACCOUNT_ID" \
+            --registry-id "${ECR_REPOSITORY%%.*}" \
             --repository-name "$ECR_REPOSITORY_NAME" \
             --image-ids "imageTag=$IMAGE_TAG" \
             --query 'imageDetails[0].imageDigest' \
@@ -358,7 +388,7 @@ jobs:
           for ((attempt = 1; attempt <= 60; attempt += 1)); do
             if aws ecr describe-image-scan-findings \
               --region "$AWS_REGION" \
-              --registry-id "$AWS_ACCOUNT_ID" \
+              --registry-id "${ECR_REPOSITORY%%.*}" \
               --repository-name "$ECR_REPOSITORY_NAME" \
               --image-id "imageDigest=$IMAGE_DIGEST" \
               --output json > "$scan_file" 2> "$error_file"; then
@@ -530,7 +560,7 @@ jobs:
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.0.0
         with:
-          subject-name: 951034765053.dkr.ecr.ap-northeast-1.amazonaws.com/toybaco/chatwoot
+          subject-name: ${{ env.ECR_REPOSITORY }}
           subject-digest: ${{ steps.build.outputs.image_digest }}
           push-to-registry: true
           create-storage-record: true
@@ -540,7 +570,7 @@ jobs:
         id: sbom_attestation
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.0.0
         with:
-          subject-name: 951034765053.dkr.ecr.ap-northeast-1.amazonaws.com/toybaco/chatwoot
+          subject-name: ${{ env.ECR_REPOSITORY }}
           subject-digest: ${{ steps.build.outputs.image_digest }}
           sbom-path: ${{ runner.temp }}/toybaco-chatwoot.spdx.json
           push-to-registry: true
@@ -551,7 +581,7 @@ jobs:
         id: backport_vex
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.0.0
         with:
-          subject-name: 951034765053.dkr.ecr.ap-northeast-1.amazonaws.com/toybaco/chatwoot
+          subject-name: ${{ env.ECR_REPOSITORY }}
           subject-digest: ${{ steps.build.outputs.image_digest }}
           predicate-type: https://openvex.dev/ns/v0.2.0
           predicate-path: ${{ runner.temp }}/chatwoot-source-backport/openvex.json
@@ -563,7 +593,7 @@ jobs:
         id: backport_proof
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.0.0
         with:
-          subject-name: 951034765053.dkr.ecr.ap-northeast-1.amazonaws.com/toybaco/chatwoot
+          subject-name: ${{ env.ECR_REPOSITORY }}
           subject-digest: ${{ steps.build.outputs.image_digest }}
           predicate-type: https://toybaco.jp/attestations/chatwoot-ruby-llm-backport/v1
           predicate-path: ${{ runner.temp }}/chatwoot-source-backport/source-backport-classification.json
@@ -623,6 +653,41 @@ jobs:
             "$security" config/chatwoot-ruby-llm-backport.json config/chatwoot-rails-backport.json
           printf 'Published %s:%s@%s from %s\n' \
             "$ECR_REPOSITORY" "$IMAGE_TAG" "$IMAGE_DIGEST" "$REPOSITORY_COMMIT"
+
+      # In addition to the GitHub attestations above: the KMS key (kms:Sign for this role only) signs the digest,
+      # an SLSA provenance of this build and the SPDX SBOM, with no transparency log; the same key verifies them.
+      - name: KMS鍵でimage・SLSA provenance・SPDX SBOMを署名し検証
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          provenance="$RUNNER_TEMP/toybaco-chatwoot.slsa.json"
+          jq -n --arg server "$GITHUB_SERVER_URL" --arg repository "$GITHUB_REPOSITORY" --arg commit "$REPOSITORY_COMMIT" \
+            --arg run "$GITHUB_RUN_ID" --arg tag "$CHATWOOT_SOURCE_TAG" --arg tag_object "$CHATWOOT_SOURCE_TAG_OBJECT" \
+            --arg source_commit "$CHATWOOT_SOURCE_COMMIT" --arg source_tree "$CHATWOOT_SOURCE_TREE" \
+            --arg base "$CHATWOOT_BASE_IMAGE" --arg runtime "$CHATWOOT_RUNTIME_IMAGE" '{
+            buildDefinition: {
+              buildType: "https://actions.github.io/buildtypes/workflow/v1",
+              externalParameters: { workflow: { ref: "refs/heads/main", path: ".github/workflows/chatwoot-integration.yml" } },
+              resolvedDependencies: [
+                { uri: ("git+" + $server + "/" + $repository + "@refs/heads/main"), digest: { gitCommit: $commit } },
+                { name: "chatwoot-source", uri: ("git+" + $server + "/chatwoot/chatwoot@refs/tags/" + $tag),
+                  digest: { gitCommit: $source_commit, gitTag: $tag_object }, annotations: { gitTree: $source_tree } },
+                { name: "base-image", uri: ("oci://" + ($base | split("@")[0])), digest: { sha256: ($base | split("@sha256:")[1]) } },
+                { name: "runtime-image", uri: ("oci://" + ($runtime | split("@")[0])), digest: { sha256: ($runtime | split("@sha256:")[1]) } }
+              ]
+            },
+            runDetails: {
+              builder: { id: ($server + "/" + $repository + "/.github/workflows/chatwoot-integration.yml@refs/heads/main") },
+              metadata: { invocationId: ($server + "/" + $repository + "/actions/runs/" + $run) }
+            }
+          } | .buildDefinition.externalParameters.workflow.repository = ($server + "/" + $repository)' > "$provenance"
+          key="awskms:///$SIGNING_KEY_ARN"
+          COSIGN="$RUNNER_TEMP/cosign/cosign" EXPECT_SOURCE_TREE="$CHATWOOT_SOURCE_TREE" \
+            bash scripts/sign-image.sh "$key" "$key" "$ECR_REPOSITORY@$IMAGE_DIGEST" "$provenance" \
+            "$RUNNER_TEMP/toybaco-chatwoot.spdx.json"
 
   freshness:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.publish_reviewed_main)
